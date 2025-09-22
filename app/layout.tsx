@@ -13,7 +13,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <div className="mx-auto flex min-h-screen max-w-4xl flex-col px-4 pb-12 pt-10">
           <header className="mb-8">
             <h1 className="text-center text-4xl font-semibold text-primary-600 dark:text-primary-400">
-              MediaSaver от Nurs
+              MediaSaver от Nurs Пока что сервис не работает!
             </h1>
             <p className="mt-2 text-center text-sm text-slate-600 dark:text-slate-300">
               Unified downloader for YouTube, TikTok, Instagram, Twitter/X, and direct media links.
