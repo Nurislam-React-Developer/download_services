@@ -52,7 +52,9 @@ export const createPluginProvider = (
       if (buffer.byteLength > ctx.sizeLimitBytes) {
         throw new Error('Downloaded file exceeds configured size limit');
       }
-      await import('fs/promises').then(({ writeFile }) => writeFile(filePath, buffer));
+      await import('fs/promises').then(({ writeFile }) =>
+        writeFile(filePath, buffer as NodeJS.ArrayBufferView)
+      );
 
       return {
         fileName,

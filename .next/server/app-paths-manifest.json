@@ -4,6 +4,6 @@
   "/api/file/[id]/route": "app/api/file/[id]/route.js",
   "/api/history/route": "app/api/history/route.js",
   "/api/resolve/route": "app/api/resolve/route.js",
-  "/api/status/route": "app/api/status/route.js",
-  "/page": "app/page.js"
+  "/page": "app/page.js",
+  "/api/status/route": "app/api/status/route.js"
 }

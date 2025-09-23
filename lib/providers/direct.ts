@@ -184,7 +184,9 @@ const directProvider: Provider = {
             throw new Error('Enhanced file exceeds configured size limit');
           }
 
-          await import('fs/promises').then(({ writeFile }) => writeFile(filePath, enhanced));
+          await import('fs/promises').then(({ writeFile }) =>
+            writeFile(filePath, enhanced as NodeJS.ArrayBufferView)
+          );
           meta.formats[0] = {
             ...meta.formats[0],
             label: `${meta.formats[0].label} · enhanced`,

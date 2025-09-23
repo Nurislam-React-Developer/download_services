@@ -1,3 +1,4 @@
+import { spawnSync } from 'child_process';
 import { randomUUID } from 'crypto';
 import { mkdir, stat } from 'fs/promises';
 import ffmpeg from 'fluent-ffmpeg';
@@ -8,27 +9,56 @@ import type { MediaFormat, MediaMetadata } from '@/types';
 
 let ffmpegConfigured = false;
 
+const resolveInstallerPath = () => {
+  try {
+    const installer = require('@ffmpeg-installer/ffmpeg') as { path?: string };
+    return installer?.path ?? null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[youtube] ffmpeg installer package not available', message);
+    return null;
+  }
+};
+
 const ensureFfmpegPath = () => {
   if (ffmpegConfigured) return;
-  try {
-    // eslint-disable-next-line global-require
-    const installer = require('@ffmpeg-installer/ffmpeg') as { path?: string };
-    if (installer?.path) {
-      ffmpeg.setFfmpegPath(installer.path);
-      ffmpegConfigured = true;
-    }
-  } catch (error) {
-    console.warn('[youtube] ffmpeg installer not available, falling back to system ffmpeg');
+
+  const installerPath = resolveInstallerPath();
+  if (installerPath) {
+    ffmpeg.setFfmpegPath(installerPath);
     ffmpegConfigured = true;
+    return;
   }
+
+  const probe = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore' });
+  if (probe.status === 0) {
+    ffmpegConfigured = true;
+    return;
+  }
+
+  throw new Error(
+    'FFmpeg executable not found. Install ffmpeg or add @ffmpeg-installer/ffmpeg to the project.'
+  );
 };
 
 const ensureDir = async (dir: string) => {
   await mkdir(dir, { recursive: true });
 };
 
+const normalizeYoutubeUrl = (input: string) => {
+  try {
+    const id = ytdl.getVideoID(input);
+    return `https://www.youtube.com/watch?v=${id}`;
+  } catch (error) {
+    return input.trim();
+  }
+};
+
 const sanitizeName = (input: string) =>
-  input.replace(/[^a-z0-9\-_]+/gi, '_').replace(/_{2,}/g, '_').slice(0, 80);
+  input
+    .replace(/[^a-z0-9\-_]+/gi, '_')
+    .replace(/_{2,}/g, '_')
+    .slice(0, 80);
 
 const formatFromInfo = (info: videoInfo) => {
   const baseMeta = info.videoDetails;
@@ -44,7 +74,7 @@ const formatFromInfo = (info: videoInfo) => {
         mimeType: format.mimeType ?? 'video/mp4',
         type: 'video',
         bitrate: format.bitrate ?? undefined,
-        sizeEstimate: format.contentLength ? Number(format.contentLength) : undefined
+        sizeEstimate: format.contentLength ? Number(format.contentLength) : undefined,
       });
     });
 
@@ -56,7 +86,7 @@ const formatFromInfo = (info: videoInfo) => {
       mimeType: format.mimeType ?? 'audio/mp3',
       type: 'audio',
       bitrate: format.audioBitrate ?? undefined,
-      sizeEstimate: format.contentLength ? Number(format.contentLength) : undefined
+      sizeEstimate: format.contentLength ? Number(format.contentLength) : undefined,
     });
   });
 
@@ -65,7 +95,7 @@ const formatFromInfo = (info: videoInfo) => {
     label: 'Thumbnail (JPG)',
     mimeType: 'image/jpeg',
     type: 'image',
-    url: baseMeta.thumbnails?.[baseMeta.thumbnails.length - 1]?.url
+    url: baseMeta.thumbnails?.[baseMeta.thumbnails.length - 1]?.url,
   });
 
   const meta: MediaMetadata = {
@@ -74,25 +104,31 @@ const formatFromInfo = (info: videoInfo) => {
     author: baseMeta.author?.name,
     duration: Number(baseMeta.lengthSeconds),
     thumbnail: baseMeta.thumbnails?.[baseMeta.thumbnails.length - 1]?.url,
-    formats: formats.filter((item) => item.type !== 'image' || Boolean(item.url))
+    formats: formats.filter((item) => item.type !== 'image' || Boolean(item.url)),
   };
 
   return meta;
 };
 
-const getAudioStream = (url: string, itag?: string) => ytdl(url, { quality: itag ?? 'highestaudio' });
+const getAudioStream = (url: string, itag?: string) =>
+  ytdl(url, { quality: itag ?? 'highestaudio' });
 
 const youtubeProvider: Provider = {
   id: 'youtube',
   label: 'YouTube',
-  match: (url: string) => ytdl.validateURL(url),
+  match: (url: string) => {
+    const normalized = normalizeYoutubeUrl(url);
+    return ytdl.validateURL(normalized);
+  },
   async getInfo(url: string) {
-    const info = await ytdl.getInfo(url);
+    const normalized = normalizeYoutubeUrl(url);
+    const info = await ytdl.getInfo(normalized);
     return formatFromInfo(info);
   },
   async download(options, ctx) {
     ensureFfmpegPath();
-    const info = await ytdl.getInfo(options.url);
+    const normalizedUrl = normalizeYoutubeUrl(options.url);
+    const info = await ytdl.getInfo(normalizedUrl);
     const meta = formatFromInfo(info);
     const format = info.formats.find((item) => String(item.itag) === options.formatId);
 
@@ -110,27 +146,37 @@ const youtubeProvider: Provider = {
       }
       const { default: axios } = await import('axios');
       const response = await axios.get<ArrayBuffer>(thumbUrl, {
-        responseType: 'arraybuffer'
+        responseType: 'arraybuffer',
       });
       const fileName = `${baseName}.jpg`;
       const filePath = `${ctx.tmpDir}/${randomUUID()}-${fileName}`;
-      await import('fs/promises').then(({ writeFile }) => writeFile(filePath, Buffer.from(response.data)));
+      await import('fs/promises').then(({ writeFile }) =>
+        writeFile(filePath, Buffer.from(response.data) as NodeJS.ArrayBufferView)
+      );
       ctx.onProgress?.(100, 'completed');
       return {
         fileName,
         filePath,
         mimeType: 'image/jpeg',
-        metadata: meta
+        metadata: meta,
       };
     }
 
     const targetMime = format?.mimeType ?? (options.type === 'audio' ? 'audio/mpeg' : 'video/mp4');
-    const targetExtension = targetMime.includes('mp4') ? 'mp4' : targetMime.includes('m4a') ? 'm4a' : 'mp3';
+    const targetExtension = targetMime.includes('mp4')
+      ? 'mp4'
+      : targetMime.includes('m4a')
+        ? 'm4a'
+        : 'mp3';
     const fileName = `${baseName}-${options.formatId}.${targetExtension}`;
     const filePath = `${ctx.tmpDir}/${randomUUID()}-${fileName}`;
 
-    const videoStream = options.type === 'audio' ? null : ytdl(options.url, { quality: options.formatId });
-    const audioStream = options.type === 'audio' ? getAudioStream(options.url, options.formatId) : getAudioStream(options.url);
+    const videoStream =
+      options.type === 'audio' ? null : ytdl(normalizedUrl, { quality: options.formatId });
+    const audioStream =
+      options.type === 'audio'
+        ? getAudioStream(normalizedUrl, options.formatId)
+        : getAudioStream(normalizedUrl);
 
     ctx.onProgress?.(5, 'initializing');
 
@@ -183,9 +229,9 @@ const youtubeProvider: Provider = {
       fileName,
       filePath,
       mimeType: options.type === 'audio' ? 'audio/mpeg' : 'video/mp4',
-      metadata: meta
+      metadata: meta,
     };
-  }
+  },
 };
 
 export default youtubeProvider;

@@ -208,7 +208,9 @@ const instagramProvider: Provider = {
       await ensureDir(ctx.tmpDir ?? TMP_DIR);
       const fileName = `${randomUUID()}.jpg`;
       const filePath = `${ctx.tmpDir ?? TMP_DIR}/${fileName}`;
-      await import('fs/promises').then(({ writeFile }) => writeFile(filePath, processed));
+      await import('fs/promises').then(({ writeFile }) =>
+        writeFile(filePath, processed as NodeJS.ArrayBufferView)
+      );
       ctx.onProgress?.(100, 'completed');
       return {
         fileName,
